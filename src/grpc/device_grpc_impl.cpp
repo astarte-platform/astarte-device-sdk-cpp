@@ -88,8 +88,11 @@ using gRPCInterfacesName = astarteplatform::msghub::InterfacesName;
 DeviceGrpc::DeviceGrpcImpl::DeviceGrpcImpl(std::string server_addr, std::string node_uuid)
     : server_addr_(std::move(server_addr)),
       node_uuid_(std::move(node_uuid)),
-      connected_(std::atomic_bool(false)),
-      grpc_stream_error_(std::atomic_bool(false)) {}
+      connection_state_(ConnectionState::kIdle),
+      registered_(false),
+      connected_(false),
+      attached_(false),
+      grpc_stream_error_(false) {}
 
 DeviceGrpc::DeviceGrpcImpl::~DeviceGrpcImpl() { ssource_.request_stop(); }
 
@@ -119,8 +122,8 @@ auto DeviceGrpc::DeviceGrpcImpl::add_interface_from_str(std::string_view json)
     -> astarte_tl::expected<void, Error> {
   spdlog::debug("Adding interface from string");
 
-  // If the device is connected, notify the message hub
-  if (is_connected()) {
+  // If the device is attached, notify the message hub
+  if (attached_.load()) {
     gRPCInterfacesJson grpc_interfaces_json;
     grpc_interfaces_json.add_interfaces_json(json);
     ClientContext context;
@@ -151,7 +154,7 @@ auto DeviceGrpc::DeviceGrpcImpl::remove_interface(const std::string& interface_n
     const std::string& interface_json = *i;
     std::smatch match;
     if (std::regex_search(interface_json, match, pattern)) {
-      if (is_connected()) {
+      if (attached_.load()) {
         gRPCInterfacesName grpc_interface_names;
         grpc_interface_names.add_names(interface_name);
         ClientContext context;
@@ -187,8 +190,7 @@ auto DeviceGrpc::DeviceGrpcImpl::connect() -> astarte_tl::expected<void, Error> 
         auto res = this->connection_loop(token);
         // TODO(sorru94): Evaluate the use of futures to communicate errors with the user
         if (!res) {
-          spdlog::error("Connection loop error.");
-          spdlog::error(res.error());
+          spdlog::error("Connection loop error: {}", astarte_fmt::format("{}", res.error()));
         }
       },
       ssource_.get_token());
@@ -197,6 +199,64 @@ auto DeviceGrpc::DeviceGrpcImpl::connect() -> astarte_tl::expected<void, Error> 
 
 auto DeviceGrpc::DeviceGrpcImpl::is_connected() const -> bool { return connected_.load(); }
 
+auto DeviceGrpc::DeviceGrpcImpl::is_registered() const -> bool { return registered_.load(); }
+
+auto DeviceGrpc::DeviceGrpcImpl::get_connection_state() const -> ConnectionState {
+  return connection_state_.load();
+}
+
+auto DeviceGrpc::DeviceGrpcImpl::query_is_registered() -> astarte_tl::expected<bool, Error> {
+  if (!stub_) {
+    setup_grpc_channel();
+  }
+  ClientContext context;
+  const google::protobuf::Empty request;
+  astarteplatform::msghub::IsRegisteredResponse response;
+  const Status status = stub_->IsRegistered(&context, request, &response);
+  if (!status.ok()) {
+    spdlog::error("{}: {}", static_cast<int>(status.error_code()), status.error_message());
+    return astarte_tl::unexpected(
+        GrpcLibError{static_cast<std::uint64_t>(status.error_code()), status.error_message()});
+  }
+  registered_.store(response.registered());
+  return response.registered();
+}
+
+auto DeviceGrpc::DeviceGrpcImpl::query_is_connected() -> astarte_tl::expected<bool, Error> {
+  if (!stub_) {
+    setup_grpc_channel();
+  }
+  ClientContext context;
+  const google::protobuf::Empty request;
+  astarteplatform::msghub::IsConnectedResponse response;
+  const Status status = stub_->IsConnected(&context, request, &response);
+  if (!status.ok()) {
+    spdlog::error("{}: {}", static_cast<int>(status.error_code()), status.error_message());
+    return astarte_tl::unexpected(
+        GrpcLibError{static_cast<std::uint64_t>(status.error_code()), status.error_message()});
+  }
+  connected_.store(response.connected());
+  return response.connected();
+}
+
+auto DeviceGrpc::DeviceGrpcImpl::query_connection_state()
+    -> astarte_tl::expected<ConnectionState, Error> {
+  if (!stub_) {
+    setup_grpc_channel();
+  }
+  ClientContext context;
+  const google::protobuf::Empty request;
+  astarteplatform::msghub::GetConnectionStateResponse response;
+  const Status status = stub_->GetConnectionState(&context, request, &response);
+  if (!status.ok()) {
+    spdlog::error("{}: {}", static_cast<int>(status.error_code()), status.error_message());
+    return astarte_tl::unexpected(
+        GrpcLibError{static_cast<std::uint64_t>(status.error_code()), status.error_message()});
+  }
+  update_connection_state(response.state());
+  return connection_state_.load();
+}
+
 auto DeviceGrpc::DeviceGrpcImpl::disconnect() -> astarte_tl::expected<void, Error> {
   spdlog::info("Disconnection requested.");
   astarte_tl::expected<void, Error> res = {};
@@ -204,17 +264,23 @@ auto DeviceGrpc::DeviceGrpcImpl::disconnect() -> astarte_tl::expected<void, Erro
   // request a stop to signal connection_loop and handle_events
   ssource_.request_stop();
 
-  if (connected_.load() || grpc_stream_error_.load()) {
-    ClientContext context;
-    google::protobuf::Empty response;
-    const Status status = stub_->Detach(&context, google::protobuf::Empty(), &response);
-    if (!status.ok()) {
-      spdlog::error("{}: {}", static_cast<int>(status.error_code()), status.error_message());
-      res = astarte_tl::unexpected(
-          GrpcLibError{static_cast<std::uint64_t>(status.error_code()), status.error_message()});
+  if (attached_.load() || connected_.load() || grpc_stream_error_.load()) {
+    if (stub_) {
+      ClientContext context;
+      google::protobuf::Empty response;
+      const Status status = stub_->Detach(&context, google::protobuf::Empty(), &response);
+      if (!status.ok()) {
+        spdlog::error("{}: {}", static_cast<int>(status.error_code()), status.error_message());
+        res = astarte_tl::unexpected(
+            GrpcLibError{static_cast<std::uint64_t>(status.error_code()), status.error_message()});
+      }
     }
     grpc_stream_error_.store(false);
   }
+
+  connected_.store(false);
+  attached_.store(false);
+  connection_state_.store(ConnectionState::kDisconnected);
 
   // clear the thread object by invoking the destructor on the internal thread.
   // jthread's destructor will join
@@ -226,7 +292,7 @@ auto DeviceGrpc::DeviceGrpcImpl::send_individual(
     std::string_view interface_name, std::string_view path, const Data& data,
     const std::chrono::system_clock::time_point* timestamp) -> astarte_tl::expected<void, Error> {
   spdlog::debug("Sending individual: {} {}", interface_name, path);
-  if (!connected_.load()) {
+  if (!attached_.load()) {
     const std::string_view msg("Device disconnected, operation aborted.");
     spdlog::warn(msg);
     return astarte_tl::unexpected(OperationRefusedError{msg});
@@ -257,7 +323,7 @@ auto DeviceGrpc::DeviceGrpcImpl::send_object(std::string_view interface_name, st
                                              const std::chrono::system_clock::time_point* timestamp)
     -> astarte_tl::expected<void, Error> {
   spdlog::debug("Sending object: {} {}", interface_name, path);
-  if (!connected_.load()) {
+  if (!attached_.load()) {
     const std::string_view msg("Device disconnected, operation aborted.");
     spdlog::warn(msg);
     return astarte_tl::unexpected(OperationRefusedError{msg});
@@ -287,7 +353,7 @@ auto DeviceGrpc::DeviceGrpcImpl::set_property(std::string_view interface_name,
                                               std::string_view path, const Data& data)
     -> astarte_tl::expected<void, Error> {
   spdlog::debug("Setting property: {} {}", interface_name, path);
-  if (!connected_.load()) {
+  if (!attached_.load()) {
     const std::string_view msg("Device disconnected, operation aborted.");
     spdlog::warn(msg);
     return astarte_tl::unexpected(OperationRefusedError{msg});
@@ -317,7 +383,7 @@ auto DeviceGrpc::DeviceGrpcImpl::unset_property(std::string_view interface_name,
                                                 std::string_view path)
     -> astarte_tl::expected<void, Error> {
   spdlog::debug("Unsetting property: {} {}", interface_name, path);
-  if (!connected_.load()) {
+  if (!attached_.load()) {
     const std::string_view msg("Device disconnected, operation aborted.");
     spdlog::warn(msg);
     return astarte_tl::unexpected(OperationRefusedError{msg});
@@ -350,12 +416,13 @@ auto DeviceGrpc::DeviceGrpcImpl::poll_incoming(const std::chrono::milliseconds& 
 auto DeviceGrpc::DeviceGrpcImpl::get_all_properties(const std::optional<Ownership>& ownership)
     -> astarte_tl::expected<std::list<StoredProperty>, Error> {
   if (ownership.has_value()) {
-    spdlog::debug("Getting all stored properties {} owned.", ownership.value());
+    spdlog::debug("Getting all stored properties {} owned.",
+                  astarte_fmt::format("{}", ownership.value()));
   } else {
     spdlog::debug("Getting all stored properties for all owners.");
   }
 
-  if (!connected_.load()) {
+  if (!attached_.load()) {
     const std::string_view msg("Device disconnected, operation aborted.");
     spdlog::warn(msg);
     return astarte_tl::unexpected(OperationRefusedError{msg});
@@ -382,7 +449,7 @@ auto DeviceGrpc::DeviceGrpcImpl::get_all_properties(const std::optional<Ownershi
 auto DeviceGrpc::DeviceGrpcImpl::get_properties(std::string_view interface_name)
     -> astarte_tl::expected<std::list<StoredProperty>, Error> {
   spdlog::debug("Getting stored properties for interface: {}", interface_name);
-  if (!connected_.load()) {
+  if (!attached_.load()) {
     const std::string_view msg("Device disconnected, operation aborted.");
     spdlog::warn(msg);
     return astarte_tl::unexpected(OperationRefusedError{msg});
@@ -407,7 +474,7 @@ auto DeviceGrpc::DeviceGrpcImpl::get_property(std::string_view interface_name,
                                               std::string_view path)
     -> astarte_tl::expected<PropertyIndividual, Error> {
   spdlog::debug("Getting stored property for interface '{}' and path '{}'", interface_name, path);
-  if (!connected_.load()) {
+  if (!attached_.load()) {
     const std::string_view msg("Device disconnected, operation aborted.");
     spdlog::warn(msg);
     return astarte_tl::unexpected(OperationRefusedError{msg});
@@ -447,6 +514,7 @@ auto DeviceGrpc::DeviceGrpcImpl::perform_attach() -> astarte_tl::expected<Attach
   for (const std::string& interface_json : interfaces_bins_) {
     node.add_interfaces_json(interface_json);
   }
+  node.set_connection_events(true);
 
   // Generate a new client context for the Attach method.
   // From the documentation it appears that a context needs to be valid for the duration of the RPC
@@ -472,29 +540,32 @@ auto DeviceGrpc::DeviceGrpcImpl::perform_attach() -> astarte_tl::expected<Attach
 
 auto DeviceGrpc::DeviceGrpcImpl::connection_attempt(const std::stop_token& token)
     -> astarte_tl::expected<void, Error> {
-  if (connected_.load()) {
-    spdlog::warn("Device is already connected.");
-    return astarte_tl::unexpected(OperationRefusedError{"The device is already connected"});
+  if (attached_.load()) {
+    spdlog::warn("Device is already attached.");
+    return astarte_tl::unexpected(OperationRefusedError{"The device is already attached"});
   }
   spdlog::debug("Attempting to connect to the message hub at {}", server_addr_);
 
   // Create a new channel and initialize the gRPC stub
   setup_grpc_channel();
 
-  return perform_attach()
-      .transform_error([](Error error) {
-        spdlog::error("Failed to attach to the message hub");
-        return error;
-      })
-      .and_then([&](auto&& attach_res) {
-        connected_.store(true);
-        spdlog::info("Node connected");
-        return handle_events(token, std::move(attach_res.context), std::move(attach_res.reader));
-      })
-      .transform([&]() {
-        connected_.store(false);
-        spdlog::info("Node disconnected");
-      });
+  auto res = perform_attach()
+                 .transform_error([](Error error) {
+                   spdlog::error("Failed to attach to the message hub");
+                   return error;
+                 })
+                 .and_then([&](auto&& attach_res) {
+                   attached_.store(true);
+                   spdlog::info("Node attached");
+                   fetch_initial_state();
+                   return handle_events(token, std::move(attach_res.context),
+                                        std::move(attach_res.reader));
+                 });
+
+  attached_.store(false);
+  connected_.store(false);
+  spdlog::info("Node detached");
+  return res;
 }
 
 auto DeviceGrpc::DeviceGrpcImpl::handle_events(
@@ -507,6 +578,13 @@ auto DeviceGrpc::DeviceGrpcImpl::handle_events(
   gRPCMessageHubEvent msghub_event;
   while (!token.stop_requested() && reader->Read(&msghub_event)) {
     spdlog::debug("Event from the message hub received.");
+    if (msghub_event.has_connection()) {
+      const auto& conn_event = msghub_event.connection();
+      ConnectionState state = GrpcConverterFrom{}(conn_event.state());
+      spdlog::info("Connection event received: {}", astarte_fmt::format("{}", state));
+      update_connection_state(conn_event.state());
+      continue;
+    }
     auto parsed_message = DeviceGrpcImpl::parse_message_hub_event(msghub_event);
     if (!parsed_message) {
       return astarte_tl::unexpected(parsed_message.error());
@@ -519,6 +597,8 @@ auto DeviceGrpc::DeviceGrpcImpl::handle_events(
   const Status status = reader->Finish();
   if (!status.ok() && !token.stop_requested()) {
     grpc_stream_error_.store(true);
+    connected_.store(false);
+    connection_state_.store(ConnectionState::kDisconnected);
     const std::string msg =
         astarte_fmt::format("gRPC stream closed with error '{}' '{}'",
                             static_cast<int>(status.error_code()), status.error_message());
@@ -527,6 +607,62 @@ auto DeviceGrpc::DeviceGrpcImpl::handle_events(
         GrpcLibError{static_cast<std::uint64_t>(status.error_code()), status.error_message()});
   }
   return {};
+}
+
+void DeviceGrpc::DeviceGrpcImpl::update_connection_state(
+    astarteplatform::msghub::ConnectionState grpc_state) {
+  const ConnectionState state = GrpcConverterFrom{}(grpc_state);
+  connection_state_.store(state);
+  switch (state) {
+    case ConnectionState::kIdle:
+    case ConnectionState::kUnregistered:
+      registered_.store(false);
+      connected_.store(false);
+      break;
+    case ConnectionState::kRegistered:
+    case ConnectionState::kConnecting:
+      registered_.store(true);
+      connected_.store(false);
+      break;
+    case ConnectionState::kConnected:
+      registered_.store(true);
+      connected_.store(true);
+      break;
+    case ConnectionState::kDisconnected:
+    case ConnectionState::kUnknown:
+    default:
+      connected_.store(false);
+      break;
+  }
+}
+
+void DeviceGrpc::DeviceGrpcImpl::fetch_initial_state() {
+  if (!stub_) {
+    return;
+  }
+  ClientContext context;
+  const google::protobuf::Empty request;
+  astarteplatform::msghub::GetConnectionStateResponse response;
+  const Status status = stub_->GetConnectionState(&context, request, &response);
+  if (status.ok()) {
+    update_connection_state(response.state());
+    spdlog::debug("Initial connection state fetched from message hub: {}",
+                  astarte_fmt::format("{}", connection_state_.load()));
+  } else {
+    spdlog::warn("Failed to fetch initial connection state from message hub: {}",
+                 status.error_message());
+  }
+
+  ClientContext reg_context;
+  astarteplatform::msghub::IsRegisteredResponse reg_response;
+  const Status reg_status = stub_->IsRegistered(&reg_context, request, &reg_response);
+  if (reg_status.ok()) {
+    registered_.store(reg_response.registered());
+    spdlog::debug("Initial registration state fetched from message hub: {}", registered_.load());
+  } else {
+    spdlog::warn("Failed to fetch initial registration state from message hub: {}",
+                 reg_status.error_message());
+  }
 }
 
 auto DeviceGrpc::DeviceGrpcImpl::parse_message_hub_event(const gRPCMessageHubEvent& event)
@@ -557,8 +693,8 @@ auto DeviceGrpc::DeviceGrpcImpl::connection_loop(const std::stop_token& token)
         while (!token.stop_requested()) {
           (void)connection_attempt(token).or_else([&](const Error& err) {
             // TODO(sorru94): Check the error type and conclude the loop if required.
-            spdlog::error("Connection attempt failed with the following error.");
-            spdlog::error(err);
+            spdlog::error("Connection attempt failed with error: {}",
+                          astarte_fmt::format("{}", err));
             return astarte_tl::expected<void, Error>{};
           });
 

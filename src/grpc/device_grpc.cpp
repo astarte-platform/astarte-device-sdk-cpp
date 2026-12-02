@@ -55,6 +55,24 @@ auto DeviceGrpc::connect() -> astarte_tl::expected<void, Error> {
 
 auto DeviceGrpc::is_connected() const -> bool { return astarte_device_impl_->is_connected(); }
 
+auto DeviceGrpc::is_registered() const -> bool { return astarte_device_impl_->is_registered(); }
+
+auto DeviceGrpc::get_connection_state() const -> ConnectionState {
+  return astarte_device_impl_->get_connection_state();
+}
+
+auto DeviceGrpc::query_is_registered() -> astarte_tl::expected<bool, Error> {
+  return astarte_device_impl_->query_is_registered();
+}
+
+auto DeviceGrpc::query_is_connected() -> astarte_tl::expected<bool, Error> {
+  return astarte_device_impl_->query_is_connected();
+}
+
+auto DeviceGrpc::query_connection_state() -> astarte_tl::expected<ConnectionState, Error> {
+  return astarte_device_impl_->query_connection_state();
+}
+
 auto DeviceGrpc::disconnect() -> astarte_tl::expected<void, Error> {
   return astarte_device_impl_->disconnect();
 }

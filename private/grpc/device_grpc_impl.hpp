@@ -31,6 +31,7 @@
 #include <thread>
 #include <vector>
 
+#include "astarte_device_sdk/connection_state.hpp"
 #include "astarte_device_sdk/data.hpp"
 #include "astarte_device_sdk/errors.hpp"
 #include "astarte_device_sdk/grpc/device_grpc.hpp"
@@ -117,10 +118,40 @@ struct DeviceGrpc::DeviceGrpcImpl {
   auto connect() -> astarte_tl::expected<void, Error>;
 
   /**
-   * @brief Checks if the device is connected.
-   * @return True if the device is connected to the message hub, false otherwise.
+   * @brief Checks if the device is connected to Astarte.
+   * @return True if the device is connected to Astarte, false otherwise.
    */
   [[nodiscard]] auto is_connected() const -> bool;
+
+  /**
+   * @brief Checks registration status.
+   * @return True if the device is registered with Astarte, false otherwise.
+   */
+  [[nodiscard]] auto is_registered() const -> bool;
+
+  /**
+   * @brief Gets the current connection state of the device.
+   * @return The connection state of the device.
+   */
+  [[nodiscard]] auto get_connection_state() const -> ConnectionState;
+
+  /**
+   * @brief Queries the message hub via RPC to check if the device is registered with Astarte.
+   * @return An expected containing bool on success or Error on failure.
+   */
+  auto query_is_registered() -> astarte_tl::expected<bool, Error>;
+
+  /**
+   * @brief Queries the message hub via RPC to check if the device is connected with Astarte.
+   * @return An expected containing bool on success or Error on failure.
+   */
+  auto query_is_connected() -> astarte_tl::expected<bool, Error>;
+
+  /**
+   * @brief Queries the message hub via RPC to get the device connection state.
+   * @return An expected containing ConnectionState on success or Error on failure.
+   */
+  auto query_connection_state() -> astarte_tl::expected<ConnectionState, Error>;
 
   /**
    * @brief Disconnects from the Astarte message hub.
@@ -232,13 +263,18 @@ struct DeviceGrpc::DeviceGrpcImpl {
   static auto parse_message_hub_event(const gRPCMessageHubEvent& event)
       -> astarte_tl::expected<Message, Error>;
   auto connection_loop(const std::stop_token& token) -> astarte_tl::expected<void, Error>;
+  void update_connection_state(astarteplatform::msghub::ConnectionState grpc_state);
+  void fetch_initial_state();
 
   std::string server_addr_;
   std::string node_uuid_;
   std::unique_ptr<gRPCMessageHub::Stub> stub_;
   std::vector<std::string> interfaces_bins_;
   std::optional<std::jthread> connection_thread_;
+  std::atomic<ConnectionState> connection_state_{ConnectionState::kIdle};
+  std::atomic_bool registered_{false};
   std::atomic_bool connected_{false};
+  std::atomic_bool attached_{false};
   std::stop_source ssource_;
   std::atomic_bool grpc_stream_error_{false};
   SharedQueue<Message> rcv_queue_;

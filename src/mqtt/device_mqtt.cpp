@@ -62,6 +62,12 @@ auto DeviceMqtt::connect() -> astarte_tl::expected<void, Error> {
 
 auto DeviceMqtt::is_connected() const -> bool { return astarte_device_impl_->is_connected(); }
 
+auto DeviceMqtt::is_registered() const -> bool { return astarte_device_impl_->is_registered(); }
+
+auto DeviceMqtt::get_connection_state() const -> ConnectionState {
+  return astarte_device_impl_->get_connection_state();
+}
+
 auto DeviceMqtt::disconnect() -> astarte_tl::expected<void, Error> {
   return astarte_device_impl_->disconnect();
 }
