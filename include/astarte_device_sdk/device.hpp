@@ -20,6 +20,7 @@
 #include <string>
 #include <string_view>
 
+#include "astarte_device_sdk/connection_state.hpp"
 #include "astarte_device_sdk/data.hpp"
 #include "astarte_device_sdk/errors.hpp"
 #include "astarte_device_sdk/msg.hpp"
@@ -108,6 +109,24 @@ class Device {
    * @return True if the device is fully connected to Astarte, false otherwise.
    */
   [[nodiscard]] virtual auto is_connected() const -> bool = 0;
+
+  /**
+   * @brief Checks registration status.
+   * @return True if the device is registered with Astarte, false otherwise.
+   */
+  [[nodiscard]] virtual auto is_registered() const -> bool = 0;
+
+  /**
+   * @brief Gets the current connection state of the device.
+   * @return The connection state of the device.
+   */
+  [[nodiscard]] virtual auto get_connection_state() const -> ConnectionState = 0;
+
+  /**
+   * @brief Alias for get_connection_state().
+   * @return The connection state of the device.
+   */
+  [[nodiscard]] auto connection_state() const -> ConnectionState { return get_connection_state(); }
 
   /**
    * @brief Disconnects the device from Astarte.

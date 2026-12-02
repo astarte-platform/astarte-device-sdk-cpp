@@ -6,6 +6,9 @@ cmake_minimum_required(VERSION 3.23)
 
 project(AstarteDeviceSdk VERSION 0.8.1 LANGUAGES CXX)
 
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
 include(FetchContent)
 include(cmake/AstarteGrpcTransport.cmake)
 include(cmake/AstarteMqttTransport.cmake)
@@ -108,6 +111,7 @@ endif()
 add_library(astarte_device_sdk)
 target_compile_features(astarte_device_sdk PUBLIC cxx_std_20)
 set(_ASTARTE_PUBLIC_HEADERS
+    "include/astarte_device_sdk/connection_state.hpp"
     "include/astarte_device_sdk/data.hpp"
     "include/astarte_device_sdk/device.hpp"
     "include/astarte_device_sdk/errors.hpp"
