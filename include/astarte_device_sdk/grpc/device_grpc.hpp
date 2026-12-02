@@ -18,6 +18,7 @@
 #include <string>
 #include <string_view>
 
+#include "astarte_device_sdk/connection_state.hpp"
 #include "astarte_device_sdk/data.hpp"
 #include "astarte_device_sdk/device.hpp"
 #include "astarte_device_sdk/errors.hpp"
@@ -99,6 +100,36 @@ class DeviceGrpc : public Device {
    * @return True if the device is fully connected to Astarte, false otherwise.
    */
   [[nodiscard]] auto is_connected() const -> bool override;
+
+  /**
+   * @brief Checks registration status.
+   * @return True if the device is registered with Astarte, false otherwise.
+   */
+  [[nodiscard]] auto is_registered() const -> bool override;
+
+  /**
+   * @brief Gets the current connection state of the device.
+   * @return The connection state of the device.
+   */
+  [[nodiscard]] auto get_connection_state() const -> ConnectionState override;
+
+  /**
+   * @brief Queries the message hub via RPC to check if the device is registered with Astarte.
+   * @return An expected containing bool on success or Error on failure.
+   */
+  auto query_is_registered() -> astarte_tl::expected<bool, Error>;
+
+  /**
+   * @brief Queries the message hub via RPC to check if the device is connected with Astarte.
+   * @return An expected containing bool on success or Error on failure.
+   */
+  auto query_is_connected() -> astarte_tl::expected<bool, Error>;
+
+  /**
+   * @brief Queries the message hub via RPC to get the device connection state.
+   * @return An expected containing ConnectionState on success or Error on failure.
+   */
+  auto query_connection_state() -> astarte_tl::expected<ConnectionState, Error>;
 
   /**
    * @brief Disconnects the device from Astarte.

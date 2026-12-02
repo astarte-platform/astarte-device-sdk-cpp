@@ -281,6 +281,27 @@ auto GrpcConverterTo::operator()(const std::optional<Data>& value)
   return grpc_property;
 }
 
+auto GrpcConverterTo::operator()(ConnectionState value) -> gRPCConnectionState {
+  spdlog::trace("Converting Astarte connection state to gRPC.");
+  switch (value) {
+    case ConnectionState::kIdle:
+      return gRPCConnectionState::CONNECTION_STATE_IDLE;
+    case ConnectionState::kUnregistered:
+      return gRPCConnectionState::CONNECTION_STATE_UNREGISTERED;
+    case ConnectionState::kRegistered:
+      return gRPCConnectionState::CONNECTION_STATE_REGISTERED;
+    case ConnectionState::kConnecting:
+      return gRPCConnectionState::CONNECTION_STATE_CONNECTING;
+    case ConnectionState::kConnected:
+      return gRPCConnectionState::CONNECTION_STATE_CONNECTED;
+    case ConnectionState::kDisconnected:
+      return gRPCConnectionState::CONNECTION_STATE_DISCONNECTED;
+    case ConnectionState::kUnknown:
+    default:
+      return gRPCConnectionState::CONNECTION_STATE_UNKNOWN;
+  }
+}
+
 // NOLINTBEGIN(readability-function-size)
 auto GrpcConverterFrom::operator()(const gRPCAstarteData& value)
     -> astarte_tl::expected<Data, Error> {
@@ -435,6 +456,28 @@ auto GrpcConverterFrom::operator()(const gRPCStoredProperties& value)
                                    (*this)(stored_property.ownership()), converted_data.value());
   }
   return stored_properties;
+}
+
+auto GrpcConverterFrom::operator()(const gRPCConnectionState& value) -> ConnectionState {
+  spdlog::trace("Converting Astarte connection state from gRPC.");
+  switch (value) {
+    case gRPCConnectionState::CONNECTION_STATE_IDLE:
+      return ConnectionState::kIdle;
+    case gRPCConnectionState::CONNECTION_STATE_UNREGISTERED:
+      return ConnectionState::kUnregistered;
+    case gRPCConnectionState::CONNECTION_STATE_REGISTERED:
+      return ConnectionState::kRegistered;
+    case gRPCConnectionState::CONNECTION_STATE_CONNECTING:
+      return ConnectionState::kConnecting;
+    case gRPCConnectionState::CONNECTION_STATE_CONNECTED:
+      return ConnectionState::kConnected;
+    case gRPCConnectionState::CONNECTION_STATE_DISCONNECTED:
+      return ConnectionState::kDisconnected;
+    case gRPCConnectionState::CONNECTION_STATE_UNKNOWN:
+    case gRPCConnectionState::CONNECTION_STATE_UNSPECIFIED:
+    default:
+      return ConnectionState::kUnknown;
+  }
 }
 
 }  // namespace astarte::device::grpc

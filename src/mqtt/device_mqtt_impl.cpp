@@ -124,6 +124,12 @@ auto DeviceMqtt::DeviceMqttImpl::connect() -> astarte_tl::expected<void, Error> 
   return connection_.is_connected();
 }
 
+[[nodiscard]] auto DeviceMqtt::DeviceMqttImpl::is_registered() const -> bool { return true; }
+
+[[nodiscard]] auto DeviceMqtt::DeviceMqttImpl::get_connection_state() const -> ConnectionState {
+  return is_connected() ? ConnectionState::kConnected : ConnectionState::kDisconnected;
+}
+
 auto DeviceMqtt::DeviceMqttImpl::disconnect() -> astarte_tl::expected<void, Error> {
   if (!is_connected()) {
     spdlog::debug("device already disconnected");

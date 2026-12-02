@@ -21,6 +21,7 @@
 #include <string>
 #include <string_view>
 
+#include "astarte_device_sdk/connection_state.hpp"
 #include "astarte_device_sdk/data.hpp"
 #include "astarte_device_sdk/device.hpp"
 #include "astarte_device_sdk/mqtt/config.hpp"
@@ -115,6 +116,18 @@ class DeviceMqtt : public Device {
    * @return True if the device is fully connected to Astarte, false otherwise.
    */
   [[nodiscard]] auto is_connected() const -> bool override;
+
+  /**
+   * @brief Checks registration status.
+   * @return True if the device is registered with Astarte, false otherwise.
+   */
+  [[nodiscard]] auto is_registered() const -> bool override;
+
+  /**
+   * @brief Gets the current connection state of the device.
+   * @return The connection state of the device.
+   */
+  [[nodiscard]] auto get_connection_state() const -> ConnectionState override;
 
   /**
    * @brief Disconnects the device from Astarte.

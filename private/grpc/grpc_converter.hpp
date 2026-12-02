@@ -27,6 +27,7 @@
 #include <string>
 #include <vector>
 
+#include "astarte_device_sdk/connection_state.hpp"
 #include "astarte_device_sdk/data.hpp"
 #include "astarte_device_sdk/errors.hpp"
 #include "astarte_device_sdk/individual.hpp"
@@ -45,6 +46,7 @@ using gRPCAstartePropertyIndividual = astarteplatform::msghub::AstartePropertyIn
 using gRPCAstarteMessage = astarteplatform::msghub::AstarteMessage;
 using gRPCStoredProperties = astarteplatform::msghub::StoredProperties;
 using gRPCOwnership = astarteplatform::msghub::Ownership;
+using gRPCConnectionState = astarteplatform::msghub::ConnectionState;
 
 /**
  * @brief Functor for converting C++ types to Astarte Protobuf messages.
@@ -97,6 +99,13 @@ class GrpcConverterTo {
    */
   auto operator()(const std::optional<Data>& value)
       -> std::unique_ptr<gRPCAstartePropertyIndividual>;
+
+  /**
+   * @brief Converts a ConnectionState enum to a Protobuf ConnectionState enum.
+   * @param[in] value The ConnectionState enum.
+   * @return The corresponding Protobuf ConnectionState value.
+   */
+  auto operator()(ConnectionState value) -> gRPCConnectionState;
 };
 
 /**
@@ -160,6 +169,13 @@ class GrpcConverterFrom {
    */
   auto operator()(const gRPCStoredProperties& value)
       -> astarte_tl::expected<std::list<StoredProperty>, Error>;
+
+  /**
+   * @brief Converts a Protobuf ConnectionState enum to an SDK ConnectionState enum.
+   * @param[in] value The Protobuf ConnectionState value.
+   * @return The corresponding SDK ConnectionState value.
+   */
+  auto operator()(const gRPCConnectionState& value) -> ConnectionState;
 };
 
 }  // namespace astarte::device::grpc
