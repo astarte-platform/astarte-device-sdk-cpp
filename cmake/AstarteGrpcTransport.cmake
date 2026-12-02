@@ -25,7 +25,7 @@ function(astarte_sdk_configure_grpc_dependencies)
         set(MSGHUB_PROTO_GITHUB_URL
             https://github.com/astarte-platform/astarte-message-hub-proto.git
         )
-        set(MSGHUB_PROTO_GIT_TAG release-0.10)
+        set(MSGHUB_PROTO_GIT_TAG master)
         FetchContent_Declare(
             astarte_msghub_proto
             GIT_REPOSITORY ${MSGHUB_PROTO_GITHUB_URL}
